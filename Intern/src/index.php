@@ -194,6 +194,84 @@ function stock_class(mixed $quantity): string
     return $quantity <= 5 ? 'low' : '';
 }
 
+function filtered_products(PDO $pdo, string $search, string $stockFilter, string $orderBy): array
+{
+    $where = [];
+    $params = [];
+
+    if ($search !== '') {
+        $keyword = '%' . $search . '%';
+        $where[] = '(name LIKE :name_keyword OR sku LIKE :sku_keyword)';
+        $params['name_keyword'] = $keyword;
+        $params['sku_keyword'] = $keyword;
+    }
+
+    if ($stockFilter === 'available') {
+        $where[] = 'quantity > 0';
+    } elseif ($stockFilter === 'low') {
+        $where[] = 'quantity > 0 AND quantity <= 5';
+    } elseif ($stockFilter === 'out') {
+        $where[] = 'quantity = 0';
+    }
+
+    $sql = 'SELECT * FROM products';
+    if ($where !== []) {
+        $sql .= ' WHERE ' . implode(' AND ', $where);
+    }
+    $sql .= ' ORDER BY ' . $orderBy;
+
+    $statement = $pdo->prepare($sql);
+    $statement->execute($params);
+
+    return $statement->fetchAll();
+}
+
+function csv_safe_value(mixed $value): string
+{
+    $value = (string) $value;
+
+    if ($value !== '' && preg_match('/^[=+\-@\t\r]/', $value) === 1) {
+        return "'" . $value;
+    }
+
+    return $value;
+}
+
+function export_products_csv(array $products): never
+{
+    $filename = 'products-' . date('Ymd-His') . '.csv';
+
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Pragma: no-cache');
+    header('Expires: 0');
+
+    echo "\xEF\xBB\xBF";
+
+    $output = fopen('php://output', 'w');
+    if ($output === false) {
+        throw new RuntimeException('Không thể tạo file CSV.');
+    }
+
+    fputcsv($output, ['ID', 'Tên sản phẩm', 'SKU', 'Giá', 'Số lượng', 'Mô tả', 'Ngày tạo', 'Ngày cập nhật']);
+
+    foreach ($products as $item) {
+        fputcsv($output, [
+            csv_safe_value($item['id']),
+            csv_safe_value($item['name']),
+            csv_safe_value($item['sku']),
+            csv_safe_value($item['price']),
+            csv_safe_value($item['quantity']),
+            csv_safe_value($item['description'] ?? ''),
+            csv_safe_value($item['created_at'] ?? ''),
+            csv_safe_value($item['updated_at'] ?? ''),
+        ]);
+    }
+
+    fclose($output);
+    exit;
+}
+
 $action = (string) ($_GET['action'] ?? 'index');
 $page = 'list';
 $pageTitle = 'Quản lý sản phẩm';
@@ -245,7 +323,10 @@ $dbError = null;
 try {
     $pdo = db();
 
-    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if ($_SERVER['REQUEST_METHOD'] === 'GET' && $action === 'export_csv') {
+        $products = filtered_products($pdo, $search, $stockFilter, $sortOptions[$sort]['sql']);
+        export_products_csv($products);
+    } elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
         require_csrf();
 
         if ($action === 'store') {
@@ -320,33 +401,7 @@ try {
         $isEditing = true;
     } else {
         $summary = inventory_summary($pdo);
-        $where = [];
-        $params = [];
-
-        if ($search !== '') {
-            $keyword = '%' . $search . '%';
-            $where[] = '(name LIKE :name_keyword OR sku LIKE :sku_keyword)';
-            $params['name_keyword'] = $keyword;
-            $params['sku_keyword'] = $keyword;
-        }
-
-        if ($stockFilter === 'available') {
-            $where[] = 'quantity > 0';
-        } elseif ($stockFilter === 'low') {
-            $where[] = 'quantity > 0 AND quantity <= 5';
-        } elseif ($stockFilter === 'out') {
-            $where[] = 'quantity = 0';
-        }
-
-        $sql = 'SELECT * FROM products';
-        if ($where !== []) {
-            $sql .= ' WHERE ' . implode(' AND ', $where);
-        }
-        $sql .= ' ORDER BY ' . $sortOptions[$sort]['sql'];
-
-        $statement = $pdo->prepare($sql);
-        $statement->execute($params);
-        $products = $statement->fetchAll();
+        $products = filtered_products($pdo, $search, $stockFilter, $sortOptions[$sort]['sql']);
     }
 } catch (Throwable $throwable) {
     $dbError = $throwable->getMessage();
@@ -480,6 +535,7 @@ $messages = consume_flash();
                             <?php endforeach; ?>
                         </select>
                         <button type="submit">Áp dụng</button>
+                        <button class="secondary" type="submit" name="action" value="export_csv">Xuất CSV</button>
                         <?php if ($hasActiveFilters): ?>
                             <a class="button secondary" href="index.php">Đặt lại</a>
                         <?php endif; ?>

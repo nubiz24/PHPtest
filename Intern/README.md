@@ -9,6 +9,7 @@ Dự án CRUD đơn giản để quản lý sản phẩm bằng PHP thuần, MyS
 - Lọc theo trạng thái tồn kho
 - Sắp xếp theo ngày tạo, tên, giá hoặc số lượng
 - Xem thống kê nhanh: tổng sản phẩm, tổng tồn kho, giá trị tồn kho, sản phẩm sắp hết/hết hàng
+- Xuất danh sách sản phẩm ra CSV theo bộ lọc hiện tại
 - Thêm sản phẩm
 - Sửa sản phẩm
 - Xóa sản phẩm

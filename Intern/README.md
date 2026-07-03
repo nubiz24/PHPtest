@@ -6,6 +6,9 @@ Dự án CRUD đơn giản để quản lý sản phẩm bằng PHP thuần, MyS
 
 - Xem danh sách sản phẩm
 - Tìm kiếm theo tên hoặc SKU
+- Lọc theo trạng thái tồn kho
+- Sắp xếp theo ngày tạo, tên, giá hoặc số lượng
+- Xem thống kê nhanh: tổng sản phẩm, tổng tồn kho, giá trị tồn kho, sản phẩm sắp hết/hết hàng
 - Thêm sản phẩm
 - Sửa sản phẩm
 - Xóa sản phẩm
@@ -60,4 +63,19 @@ Nếu muốn xóa luôn dữ liệu MySQL đã lưu trong Docker volume:
 
 ```bash
 docker compose down -v
+```
+
+## Gitflow
+
+Luồng làm việc truyền thống cho dự án:
+
+```bash
+git switch develop
+git switch -c feature/ten-chuc-nang
+# code, test
+git add .
+git commit -m "feat: mo ta chuc nang"
+git switch develop
+git merge --no-ff feature/ten-chuc-nang
+git branch -d feature/ten-chuc-nang
 ```

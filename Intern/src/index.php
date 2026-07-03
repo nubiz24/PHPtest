@@ -155,13 +155,90 @@ function find_product(PDO $pdo, int $id): ?array
     return $product === false ? null : $product;
 }
 
+function default_inventory_summary(): array
+{
+    return [
+        'total_products' => 0,
+        'total_quantity' => 0,
+        'inventory_value' => 0,
+        'low_stock' => 0,
+        'out_of_stock' => 0,
+    ];
+}
+
+function inventory_summary(PDO $pdo): array
+{
+    $statement = $pdo->query(
+        'SELECT
+            COUNT(*) AS total_products,
+            COALESCE(SUM(quantity), 0) AS total_quantity,
+            COALESCE(SUM(price * quantity), 0) AS inventory_value,
+            COALESCE(SUM(CASE WHEN quantity > 0 AND quantity <= 5 THEN 1 ELSE 0 END), 0) AS low_stock,
+            COALESCE(SUM(CASE WHEN quantity = 0 THEN 1 ELSE 0 END), 0) AS out_of_stock
+         FROM products'
+    );
+
+    $summary = $statement->fetch();
+
+    return $summary === false ? default_inventory_summary() : $summary;
+}
+
+function stock_class(mixed $quantity): string
+{
+    $quantity = (int) $quantity;
+
+    if ($quantity === 0) {
+        return 'out';
+    }
+
+    return $quantity <= 5 ? 'low' : '';
+}
+
 $action = (string) ($_GET['action'] ?? 'index');
 $page = 'list';
 $pageTitle = 'Quản lý sản phẩm';
 $errors = [];
 $product = product_defaults();
 $products = [];
+$summary = default_inventory_summary();
 $search = trim((string) ($_GET['q'] ?? ''));
+$stockOptions = [
+    'all' => 'Tất cả tồn kho',
+    'available' => 'Còn hàng',
+    'low' => 'Sắp hết hàng',
+    'out' => 'Hết hàng',
+];
+$stockFilter = (string) ($_GET['stock'] ?? 'all');
+if (!array_key_exists($stockFilter, $stockOptions)) {
+    $stockFilter = 'all';
+}
+$sortOptions = [
+    'newest' => [
+        'label' => 'Mới nhất',
+        'sql' => 'created_at DESC, id DESC',
+    ],
+    'name_asc' => [
+        'label' => 'Tên A-Z',
+        'sql' => 'name ASC, id ASC',
+    ],
+    'price_asc' => [
+        'label' => 'Giá tăng dần',
+        'sql' => 'price ASC, id ASC',
+    ],
+    'price_desc' => [
+        'label' => 'Giá giảm dần',
+        'sql' => 'price DESC, id DESC',
+    ],
+    'quantity_asc' => [
+        'label' => 'Tồn kho ít nhất',
+        'sql' => 'quantity ASC, id ASC',
+    ],
+];
+$sort = (string) ($_GET['sort'] ?? 'newest');
+if (!array_key_exists($sort, $sortOptions)) {
+    $sort = 'newest';
+}
+$hasActiveFilters = $search !== '' || $stockFilter !== 'all' || $sort !== 'newest';
 $isEditing = false;
 $dbError = null;
 
@@ -242,21 +319,33 @@ try {
         $pageTitle = 'Sửa sản phẩm';
         $isEditing = true;
     } else {
+        $summary = inventory_summary($pdo);
+        $where = [];
+        $params = [];
+
         if ($search !== '') {
             $keyword = '%' . $search . '%';
-            $statement = $pdo->prepare(
-                'SELECT * FROM products
-                 WHERE name LIKE :name_keyword OR sku LIKE :sku_keyword
-                 ORDER BY created_at DESC, id DESC'
-            );
-            $statement->execute([
-                'name_keyword' => $keyword,
-                'sku_keyword' => $keyword,
-            ]);
-        } else {
-            $statement = $pdo->query('SELECT * FROM products ORDER BY created_at DESC, id DESC');
+            $where[] = '(name LIKE :name_keyword OR sku LIKE :sku_keyword)';
+            $params['name_keyword'] = $keyword;
+            $params['sku_keyword'] = $keyword;
         }
 
+        if ($stockFilter === 'available') {
+            $where[] = 'quantity > 0';
+        } elseif ($stockFilter === 'low') {
+            $where[] = 'quantity > 0 AND quantity <= 5';
+        } elseif ($stockFilter === 'out') {
+            $where[] = 'quantity = 0';
+        }
+
+        $sql = 'SELECT * FROM products';
+        if ($where !== []) {
+            $sql .= ' WHERE ' . implode(' AND ', $where);
+        }
+        $sql .= ' ORDER BY ' . $sortOptions[$sort]['sql'];
+
+        $statement = $pdo->prepare($sql);
+        $statement->execute($params);
         $products = $statement->fetchAll();
     }
 } catch (Throwable $throwable) {
@@ -348,21 +437,58 @@ $messages = consume_flash();
                 </form>
             </section>
         <?php else: ?>
+            <section class="summary-grid" aria-label="Tổng quan kho">
+                <article class="summary-card">
+                    <span>Tổng sản phẩm</span>
+                    <strong><?= h($summary['total_products']) ?></strong>
+                </article>
+                <article class="summary-card">
+                    <span>Tổng tồn kho</span>
+                    <strong><?= h($summary['total_quantity']) ?></strong>
+                </article>
+                <article class="summary-card">
+                    <span>Giá trị tồn kho</span>
+                    <strong><?= h(money($summary['inventory_value'])) ?></strong>
+                </article>
+                <article class="summary-card warning">
+                    <span>Sắp hết hàng</span>
+                    <strong><?= h($summary['low_stock']) ?></strong>
+                </article>
+                <article class="summary-card danger">
+                    <span>Hết hàng</span>
+                    <strong><?= h($summary['out_of_stock']) ?></strong>
+                </article>
+            </section>
+
             <section class="panel">
                 <div class="panel-header">
                     <h2>Danh sách sản phẩm</h2>
                     <form class="search-form" method="get" action="index.php">
                         <input name="q" value="<?= h($search) ?>" placeholder="Tìm theo tên hoặc SKU" aria-label="Từ khóa tìm kiếm">
-                        <button type="submit">Tìm</button>
-                        <?php if ($search !== ''): ?>
-                            <a class="button secondary" href="index.php">Xóa lọc</a>
+                        <select name="stock" aria-label="Lọc tồn kho">
+                            <?php foreach ($stockOptions as $value => $label): ?>
+                                <option value="<?= h($value) ?>" <?= $stockFilter === $value ? 'selected' : '' ?>>
+                                    <?= h($label) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                        <select name="sort" aria-label="Sắp xếp">
+                            <?php foreach ($sortOptions as $value => $option): ?>
+                                <option value="<?= h($value) ?>" <?= $sort === $value ? 'selected' : '' ?>>
+                                    <?= h($option['label']) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                        <button type="submit">Áp dụng</button>
+                        <?php if ($hasActiveFilters): ?>
+                            <a class="button secondary" href="index.php">Đặt lại</a>
                         <?php endif; ?>
                     </form>
                 </div>
 
                 <?php if ($products === []): ?>
                     <div class="empty-state">
-                        Chưa có sản phẩm nào<?= $search !== '' ? ' phù hợp với từ khóa tìm kiếm.' : '.' ?>
+                        Chưa có sản phẩm nào<?= $hasActiveFilters ? ' phù hợp với bộ lọc.' : '.' ?>
                     </div>
                 <?php else: ?>
                     <div class="table-wrap">
@@ -387,7 +513,7 @@ $messages = consume_flash();
                                         <td><?= h($item['sku']) ?></td>
                                         <td class="price"><?= h(money($item['price'])) ?></td>
                                         <td>
-                                            <span class="stock <?= (int) $item['quantity'] <= 5 ? 'low' : '' ?>">
+                                            <span class="stock <?= h(stock_class($item['quantity'])) ?>">
                                                 <?= h($item['quantity']) ?>
                                             </span>
                                         </td>

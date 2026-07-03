@@ -15,6 +15,7 @@ Dự án CRUD đơn giản để quản lý sản phẩm bằng PHP thuần, MyS
 - Xóa sản phẩm
 - Validate dữ liệu cơ bản
 - Kết nối database bằng PDO và prepared statement
+- Seed dữ liệu mẫu và dùng UTF-8/utf8mb4 cho tiếng Việt
 
 ## Cấu trúc
 

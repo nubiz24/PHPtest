@@ -1,0 +1,7 @@
+.git
+.idea
+.vscode
+vendor
+node_modules
+*.log
+README.md
